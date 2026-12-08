@@ -1,0 +1,39 @@
+name: CI & API CORS Check
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+jobs:
+  verify-api:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Check server.js syntax
+        run: node -c server.js
+
+      - name: Check CORS preflight and root endpoint
+        run: |
+          API_URL="https://findguard-api-production-5ecb6ccf.up.railway.app"
+          ORIGIN_URL="https://classic199.github.io"
+
+          echo "=== GET / ==="
+          curl -i -sS "$API_URL/" -H "Origin: $ORIGIN_URL" | head -n 25
+
+          echo "=== OPTIONS /api/v1/auth/login ==="
+          HEADERS=$(curl -i -sS -X OPTIONS "$API_URL/api/v1/auth/login" \
+            -H "Origin: $ORIGIN_URL" \
+            -H "Access-Control-Request-Method: POST" \
+            -H "Access-Control-Request-Headers: Content-Type,Authorization")
+          echo "$HEADERS"
+
+          echo "$HEADERS" | grep -qi "access-control-allow-origin"
