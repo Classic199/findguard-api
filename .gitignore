@@ -1,0 +1,4 @@
+node_modules/
+findguard.sqlite
+.env
+
