@@ -5,8 +5,12 @@ const app = express();
 const PORT = process.env.PORT || 3000;
 
 // CORS lazima iwe juu kabla ya routes ili kuruhusu maombi kutoka kivinjari
-app.use(cors());
+
 app.use(express.json());
+app.use(cors({ origin: "*", methods: ["GET","POST","PATCH","PUT","DELETE","OPTIONS"], allowedHeaders: ["Content-Type","Authorization"] }));
+app.options("*", cors());
+app.use((req, res, next) => { res.header("Access-Control-Allow-Origin", "*"); next(); });
+
 
 // Watumiaji wa mfano (Admin & User)
 const users = [
