@@ -275,3 +275,4 @@ app.get("/api/v1/admin/audit-logs", authenticate, requireAdmin, (req, res) => {
 app.listen(PORT, () => {
   console.log(`FindGuard API running on port ${PORT}`);
 });
+
