@@ -643,7 +643,7 @@ app.get("/api/v1/admin/audit-logs", authenticate, requireAdmin, (req, res) => {
 });
 
 
-app.post("/api/v1/admin/student/delete", requireAuth, requireAdmin, (req, res) => {
+app.post("/api/v1/admin/student/delete", authenticate, requireAdmin, (req, res) => {
   const { studentId } = req.body || {};
   if (!studentId) {
     return res.status(400).json({ error: "studentId inahitajika." });
@@ -686,7 +686,7 @@ app.post("/api/v1/admin/student/delete", requireAuth, requireAdmin, (req, res) =
 });
 
 
-app.post("/api/v1/admin/reset-all", requireAuth, requireAdmin, (req, res) => {
+app.post("/api/v1/admin/reset-all", authenticate, requireAdmin, (req, res) => {
   if (Array.isArray(logs)) logs.length = 0;
   if (Array.isArray(findings)) findings.length = 0;
 
