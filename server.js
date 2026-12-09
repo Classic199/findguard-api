@@ -32,6 +32,17 @@ const users = [
   }
 ];
 
+const supportMessages = [
+  {
+    id: 1,
+    user_id: 2,
+    user_email: "khalid@example.com",
+    sender_role: "USER",
+    text: "Habari Admin, naomba msaada kufuatilia kifaa kilichopotea.",
+    created_at: new Date().toISOString()
+  }
+];
+
 // Vifaa vya mfano
 const devices = [
   {
@@ -124,6 +135,66 @@ function requireAdmin(req, res, next) {
 // Health check
 app.get("/", (req, res) => {
   res.json({ status: "OK", service: "FindGuard API" });
+});
+
+// Register new user (starts as PENDING until Admin approves)
+app.post("/api/v1/auth/register", (req, res) => {
+  const { email, password, note } = req.body || {};
+  const cleanEmail = String(email || "").trim().toLowerCase();
+  const cleanPass = String(password || "").trim();
+  const cleanNote = String(note || "").trim();
+
+  if (!cleanEmail || !cleanPass) {
+    return res.status(400).json({ error: "Email na password vinahitajika." });
+  }
+
+  const exists = users.find((u) => u.email.toLowerCase() === cleanEmail);
+  if (exists) {
+    return res.status(409).json({ error: "Akaunti yenye email hii tayari ipo." });
+  }
+
+  const nextId = users.length ? Math.max(...users.map((u) => u.id)) + 1 : 1;
+  const newUser = {
+    id: nextId,
+    email: cleanEmail,
+    password: cleanPass,
+    role: "USER",
+    account_status: "PENDING",
+    can_issue_commands: false,
+    registration_note: cleanNote || "Akaunti mpya inasubiri uhakiki wa Admin."
+  };
+  users.push(newUser);
+
+  if (cleanNote) {
+    const nextMsgId = supportMessages.length ? Math.max(...supportMessages.map((m) => m.id)) + 1 : 1;
+    supportMessages.push({
+      id: nextMsgId,
+      user_id: newUser.id,
+      user_email: newUser.email,
+      sender_role: "USER",
+      text: cleanNote,
+      created_at: new Date().toISOString()
+    });
+  }
+
+  addAuditLog({
+    user_id: newUser.id,
+    action: "USER_REGISTERED_PENDING",
+    risk_level: "MEDIUM",
+    ip_address: req.ip,
+    risk_reason: `Pending account created for ${cleanEmail}`
+  });
+
+  return res.status(201).json({
+    message: "Akaunti imesajiliwa na ipo PENDING. Subiri Admin aikubali.",
+    user: {
+      id: newUser.id,
+      email: newUser.email,
+      role: newUser.role,
+      account_status: newUser.account_status,
+      can_issue_commands: newUser.can_issue_commands
+    }
+  });
 });
 
 // Login
@@ -265,6 +336,103 @@ app.patch("/api/v1/admin/users/:id/enforcement", authenticate, requireAdmin, (re
     account_status: targetUser.account_status,
     can_issue_commands: targetUser.can_issue_commands
   });
+});
+
+// Admin: list pending/all users for approval
+app.get("/api/v1/admin/pending-users", authenticate, requireAdmin, (req, res) => {
+  const list = users
+    .filter((u) => u.role !== "ADMIN")
+    .map((u) => ({
+      id: u.id,
+      email: u.email,
+      role: u.role,
+      account_status: u.account_status,
+      can_issue_commands: u.can_issue_commands,
+      registration_note: u.registration_note || ""
+    }));
+  res.json({ users: list });
+});
+
+// Admin: approve or reject user quickly
+app.post("/api/v1/admin/users/:id/decision", authenticate, requireAdmin, (req, res) => {
+  const userId = Number(req.params.id);
+  const targetUser = users.find((u) => u.id === userId);
+  if (!targetUser) {
+    return res.status(404).json({ error: "Mtumiaji hajapatikana." });
+  }
+
+  const decision = String((req.body || {}).decision || "").toUpperCase();
+  if (decision === "APPROVE") {
+    targetUser.account_status = "ACTIVE";
+    targetUser.can_issue_commands = true;
+  } else if (decision === "REJECT") {
+    targetUser.account_status = "REJECTED";
+    targetUser.can_issue_commands = false;
+  } else {
+    return res.status(400).json({ error: "Tumia APPROVE au REJECT." });
+  }
+
+  addAuditLog({
+    user_id: req.user.id,
+    action: `ADMIN_USER_${decision}`,
+    risk_level: "MEDIUM",
+    ip_address: req.ip,
+    risk_reason: `${decision} user #${targetUser.id} (${targetUser.email})`
+  });
+
+  res.json({
+    message: `Uamuzi wa ${decision} umehifadhiwa.`,
+    user: {
+      id: targetUser.id,
+      email: targetUser.email,
+      account_status: targetUser.account_status,
+      can_issue_commands: targetUser.can_issue_commands
+    }
+  });
+});
+
+// Support messages (User <-> Admin)
+app.get("/api/v1/support/messages", authenticate, (req, res) => {
+  const targetUserId = req.user.role === "ADMIN" && req.query.userId
+    ? Number(req.query.userId)
+    : req.user.role === "ADMIN"
+      ? null
+      : req.user.id;
+
+  const items = targetUserId
+    ? supportMessages.filter((m) => m.user_id === targetUserId)
+    : supportMessages;
+
+  res.json({ messages: items });
+});
+
+app.post("/api/v1/support/messages", authenticate, (req, res) => {
+  const text = String((req.body || {}).text || "").trim();
+  if (!text) {
+    return res.status(400).json({ error: "Andika ujumbe kwanza." });
+  }
+
+  const targetUserId = req.user.role === "ADMIN" && req.body.target_user_id
+    ? Number(req.body.target_user_id)
+    : req.user.id;
+
+  const targetUser = users.find((u) => u.id === targetUserId);
+  if (!targetUser) {
+    return res.status(404).json({ error: "Mtumiaji lengwa hajapatikana." });
+  }
+
+  const nextId = supportMessages.length ? Math.max(...supportMessages.map((m) => m.id)) + 1 : 1;
+  const msg = {
+    id: nextId,
+    user_id: targetUser.id,
+    user_email: targetUser.email,
+    sender_role: req.user.role,
+    text,
+    created_at: new Date().toISOString()
+  };
+  supportMessages.push(msg);
+
+  res.status(201).json({ message: msg });
 });
 
 // Admin: audit logs
