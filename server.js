@@ -340,6 +340,47 @@ app.post("/api/v1/devices/lookup", authenticate, (req, res) => {
   res.json({ devices: items });
 });
 
+// Admin or owner suspends/stops a device
+app.post("/api/v1/devices/:id/suspend", authenticate, (req, res) => {
+  const devId = Number(req.params.id);
+  const dev = devices.find((d) => d.id === devId);
+  if (!dev) return res.status(404).json({ error: "Kifaa hakijapatikana." });
+  if (req.user.role !== "ADMIN" && dev.owner_id !== req.user.id) {
+    return res.status(403).json({ error: "Huna ruhusa ya kusimamisha kifaa hiki." });
+  }
+  dev.is_active = false;
+  addAuditLog({
+    user_id: req.user.id,
+    device_id: dev.id,
+    action: "DEVICE_SUSPENDED",
+    risk_level: "MEDIUM",
+    ip_address: req.ip,
+    risk_reason: `Device ${dev.device_name} suspended`
+  });
+  res.json({ device: dev });
+});
+
+// Admin or owner permanently deletes a device
+app.delete("/api/v1/devices/:id", authenticate, (req, res) => {
+  const devId = Number(req.params.id);
+  const idx = devices.findIndex((d) => d.id === devId);
+  if (idx === -1) return res.status(404).json({ error: "Kifaa hakijapatikana." });
+  const dev = devices[idx];
+  if (req.user.role !== "ADMIN" && dev.owner_id !== req.user.id) {
+    return res.status(403).json({ error: "Huna ruhusa ya kufuta kifaa hiki." });
+  }
+  devices.splice(idx, 1);
+  addAuditLog({
+    user_id: req.user.id,
+    device_id: devId,
+    action: "DEVICE_DELETED",
+    risk_level: "HIGH",
+    ip_address: req.ip,
+    risk_reason: `Deleted device ${dev.device_name}`
+  });
+  res.json({ deleted: true, id: devId });
+});
+
 app.get("/api/v1/devices/:id/location", authenticate, (req, res) => {
   const deviceId = Number(req.params.id);
   const device = devices.find((d) => d.id === deviceId);
