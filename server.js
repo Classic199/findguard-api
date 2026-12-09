@@ -20,7 +20,10 @@ const users = [
     password: "AdminStrongPassword123!",
     role: "ADMIN",
     account_status: "ACTIVE",
-    can_issue_commands: true
+    can_issue_commands: true,
+    has_logged_in: false,
+    last_login_at: null,
+    feedback: ""
   },
   {
     id: 2,
@@ -28,7 +31,10 @@ const users = [
     password: "UserPass123!",
     role: "USER",
     account_status: "ACTIVE",
-    can_issue_commands: true
+    can_issue_commands: true,
+    has_logged_in: false,
+    last_login_at: null,
+    feedback: ""
   }
 ];
 
@@ -218,6 +224,8 @@ app.post("/api/v1/auth/login", (req, res) => {
     return res.status(403).json({ error: "Akaunti imesimamishwa (SUSPENDED)." });
   }
 
+  user.has_logged_in = true;
+  user.last_login_at = new Date().toISOString();
   const tokenPayload = { id: user.id, email: user.email, role: user.role };
   const token = Buffer.from(JSON.stringify(tokenPayload)).toString("base64");
 
@@ -348,6 +356,9 @@ app.get("/api/v1/admin/pending-users", authenticate, requireAdmin, (req, res) =>
       role: u.role,
       account_status: u.account_status,
       can_issue_commands: u.can_issue_commands,
+      has_logged_in: Boolean(u.has_logged_in),
+      last_login_at: u.last_login_at || null,
+      feedback: u.feedback || "",
       registration_note: u.registration_note || ""
     }));
   res.json({ users: list });
@@ -433,6 +444,62 @@ app.post("/api/v1/support/messages", authenticate, (req, res) => {
   supportMessages.push(msg);
 
   res.status(201).json({ message: msg });
+});
+
+// User submits completion feedback -> visible to Admin
+app.post("/api/v1/support/feedback", authenticate, (req, res) => {
+  const feedbackText = String((req.body || {}).feedback || "").trim();
+  if (!feedbackText) {
+    return res.status(400).json({ error: "Andika feedback kabla ya kutuma." });
+  }
+  const u = users.find((item) => item.id === req.user.id);
+  if (!u) {
+    return res.status(404).json({ error: "Mtumiaji hajapatikana." });
+  }
+  u.feedback = feedbackText;
+
+  const nextMsgId = supportMessages.length ? Math.max(...supportMessages.map((m) => m.id)) + 1 : 1;
+  supportMessages.push({
+    id: nextMsgId,
+    user_id: u.id,
+    user_email: u.email,
+    sender_role: u.role,
+    text: `[FEEDBACK / KAMILISHO]: ${feedbackText}`,
+    created_at: new Date().toISOString()
+  });
+
+  addAuditLog({
+    user_id: u.id,
+    action: "USER_FEEDBACK_SUBMITTED",
+    risk_level: "LOW",
+    ip_address: req.ip,
+    risk_reason: feedbackText
+  });
+
+  res.status(201).json({ message: "Feedback imetumwa kwa Admin.", feedback: feedbackText });
+});
+
+// Admin: permanently delete a user account
+app.delete("/api/v1/admin/users/:id", authenticate, requireAdmin, (req, res) => {
+  const userId = Number(req.params.id);
+  const idx = users.findIndex((u) => u.id === userId);
+  if (idx === -1) {
+    return res.status(404).json({ error: "Mtumiaji hajapatikana." });
+  }
+  if (users[idx].role === "ADMIN") {
+    return res.status(400).json({ error: "Huwezi kufuta akaunti ya ADMIN." });
+  }
+
+  const removed = users.splice(idx, 1)[0];
+  addAuditLog({
+    user_id: req.user.id,
+    action: "ADMIN_USER_DELETED",
+    risk_level: "HIGH",
+    ip_address: req.ip,
+    risk_reason: `Deleted user #${removed.id} (${removed.email})`
+  });
+
+  res.json({ message: `Akaunti ya ${removed.email} imefutwa kabisa.` });
 });
 
 // Admin: audit logs
