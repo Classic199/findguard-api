@@ -216,6 +216,18 @@ app.post("/api/v1/auth/register", (req, res) => {
 });
 
 // Login
+app.get("/api/v1/lab/session", authenticate, (req, res) => {
+  const safeUser = Object.assign({}, req.user);
+  delete safeUser.password;
+  if (!safeUser.username) {
+    safeUser.username = (safeUser.email || "user").split("@")[0];
+  }
+  res.json({
+    user: safeUser,
+    workspace: { status: safeUser.account_status || "ACTIVE", messages: [] }
+  });
+});
+
 app.post("/api/v1/auth/login", (req, res) => {
   const { email, password } = req.body || {};
   const user = users.find(
