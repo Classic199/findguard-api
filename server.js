@@ -177,9 +177,9 @@ app.post("/api/v1/auth/register", (req, res) => {
     email: cleanEmail,
     password: cleanPass,
     role: "USER",
-    account_status: "PENDING",
-    can_issue_commands: false,
-    registration_note: cleanNote || "Akaunti mpya inasubiri uhakiki wa Admin."
+    account_status: "ACTIVE",
+    can_issue_commands: true,
+    registration_note: cleanNote || "Akaunti imefunguliwa moja kwa moja."
   };
   users.push(newUser);
 
@@ -197,14 +197,14 @@ app.post("/api/v1/auth/register", (req, res) => {
 
   addAuditLog({
     user_id: newUser.id,
-    action: "USER_REGISTERED_PENDING",
+    action: "USER_REGISTERED_ACTIVE",
     risk_level: "MEDIUM",
     ip_address: req.ip,
-    risk_reason: `Pending account created for ${cleanEmail}`
+    risk_reason: `Active account created for ${cleanEmail}`
   });
 
   return res.status(201).json({
-    message: "Akaunti imesajiliwa na ipo PENDING. Subiri Admin aikubali.",
+    message: "Akaunti imesajiliwa na ipo ACTIVE. Unaweza kuingia moja kwa moja.",
     user: {
       id: newUser.id,
       email: newUser.email,
