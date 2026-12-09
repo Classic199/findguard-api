@@ -699,7 +699,7 @@ app.post("/api/v1/admin/student/delete", authenticate, requireAdmin, (req, res) 
 
 
 app.post("/api/v1/admin/reset-all", authenticate, requireAdmin, (req, res) => {
-  if (Array.isArray(logs)) logs.length = 0;
+  if (Array.isArray(auditLogs)) auditLogs.length = 0;
   if (Array.isArray(findings)) findings.length = 0;
 
   if (typeof workspaces !== "undefined" && workspaces instanceof Map) {
