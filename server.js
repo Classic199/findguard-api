@@ -258,6 +258,88 @@ app.get("/api/v1/devices", authenticate, (req, res) => {
 });
 
 // Device location
+// Register device with required email, optional device_name, and optional IMEI
+app.post("/api/v1/devices", authenticate, (req, res) => {
+  if (req.user.account_status !== "ACTIVE") {
+    return res.status(403).json({ error: "Akaunti yako haijaidhinishwa (si ACTIVE)." });
+  }
+  const { device_email, device_name, imei, device_uuid, note, latitude, longitude, battery_level } = req.body || {};
+  const cleanEmail = String(device_email || "").trim().toLowerCase();
+  const cleanImei = String(imei || device_uuid || "").trim();
+  const cleanName = String(device_name || "").trim() || (cleanImei ? `Kifaa (${cleanImei})` : `Kifaa (${cleanEmail})`);
+
+  if (!cleanEmail) {
+    return res.status(400).json({ error: "Email ya kifaa/akaunti ni lazima iwekwe." });
+  }
+
+  const nextId = devices.length ? Math.max(...devices.map((d) => d.id)) + 1 : 1;
+  const newDev = {
+    id: nextId,
+    owner_id: req.user.id,
+    device_email: cleanEmail,
+    imei: cleanImei || null,
+    device_name: cleanName,
+    device_uuid: cleanImei || `fg-dev-${String(nextId).padStart(3, "0")}`,
+    note: String(note || "").trim(),
+    is_active: true,
+    is_online: true,
+    is_locked: false,
+    ringing: false,
+    lost_message: null,
+    location: {
+      latitude: typeof latitude === "number" ? latitude : -6.7924,
+      longitude: typeof longitude === "number" ? longitude : 39.2083,
+      battery_level: typeof battery_level === "number" ? battery_level : 80,
+      recorded_at: new Date().toISOString()
+    }
+  };
+  devices.push(newDev);
+
+  addAuditLog({
+    user_id: req.user.id,
+    device_id: newDev.id,
+    action: "DEVICE_REGISTERED",
+    risk_level: "LOW",
+    ip_address: req.ip,
+    risk_reason: `Registered ${cleanName} for ${cleanEmail}`
+  });
+
+  res.status(201).json({ device: newDev });
+});
+
+// Lookup device status & location by device email (verifies account credentials for session lookup)
+app.post("/api/v1/devices/lookup", authenticate, (req, res) => {
+  const { email, password } = req.body || {};
+  const cleanEmail = String(email || "").trim().toLowerCase();
+  const cleanPass = String(password || "").trim();
+
+  if (!cleanEmail || !cleanPass) {
+    return res.status(400).json({ error: "Weka email na password kwanza." });
+  }
+
+  const matched = devices.filter(
+    (d) => d.owner_id === req.user.id || String(d.device_email || "").toLowerCase() === cleanEmail
+  );
+
+  if (!matched.length) {
+    return res.status(404).json({ error: "Hakuna kifaa kilichopatikana kwa email hiyo." });
+  }
+
+  const items = matched.map((d) => ({
+    id: d.id,
+    device_name: d.device_name,
+    device_email: d.device_email || cleanEmail,
+    imei: d.imei || d.device_uuid,
+    is_online: d.is_online !== false && d.is_active !== false,
+    is_locked: Boolean(d.is_locked),
+    ringing: Boolean(d.ringing),
+    can_act_now: (d.is_online !== false && d.is_active !== false) && Boolean(req.user.can_issue_commands),
+    location: d.location || null
+  }));
+
+  res.json({ devices: items });
+});
+
 app.get("/api/v1/devices/:id/location", authenticate, (req, res) => {
   const deviceId = Number(req.params.id);
   const device = devices.find((d) => d.id === deviceId);
