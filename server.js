@@ -685,6 +685,32 @@ app.post("/api/v1/admin/student/delete", requireAuth, requireAdmin, (req, res) =
   });
 });
 
+
+app.post("/api/v1/admin/reset-all", requireAuth, requireAdmin, (req, res) => {
+  if (Array.isArray(logs)) logs.length = 0;
+  if (Array.isArray(findings)) findings.length = 0;
+
+  if (typeof workspaces !== "undefined" && workspaces instanceof Map) {
+    for (const [userId, ws] of workspaces.entries()) {
+      const freshWs = typeof createDefaultWorkspace === "function"
+        ? createDefaultWorkspace(userId)
+        : Object.assign({}, ws, {
+            status: "ACTIVE",
+            messages: [],
+            criticalPuzzle: Object.assign({}, ws.criticalPuzzle, { step: 0, solved: false }),
+            org: Object.assign({}, ws.org, { activeContext: "DEFAULT" }),
+            pipeline: Object.assign({}, ws.pipeline, { stage: "DRAFT" })
+          });
+      workspaces.set(userId, freshWs);
+    }
+  }
+
+  return res.status(200).json({
+    ok: true,
+    message: "Mfumo mzima umeanzishwa upya."
+  });
+});
+
 app.listen(PORT, () => {
   console.log(`FindGuard API running on port ${PORT}`);
 });
