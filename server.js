@@ -642,6 +642,49 @@ app.get("/api/v1/admin/audit-logs", authenticate, requireAdmin, (req, res) => {
   res.json({ logs: auditLogs.slice(0, 100) });
 });
 
+
+app.post("/api/v1/admin/student/delete", requireAuth, requireAdmin, (req, res) => {
+  const { studentId } = req.body || {};
+  if (!studentId) {
+    return res.status(400).json({ error: "studentId inahitajika." });
+  }
+
+  const user = typeof usersById !== "undefined" && usersById instanceof Map
+    ? usersById.get(studentId)
+    : null;
+
+  if (!user) {
+    return res.status(404).json({ error: "Mwanafunzi hajapatikana." });
+  }
+
+  if (user.role === "ADMIN") {
+    return res.status(400).json({ error: "Akaunti ya Admin haiwezi kufutwa." });
+  }
+
+  usersById.delete(studentId);
+  if (typeof usersByEmail !== "undefined" && usersByEmail instanceof Map && user.email) {
+    usersByEmail.delete(String(user.email).toLowerCase());
+  }
+
+  if (typeof workspaces !== "undefined" && workspaces instanceof Map) {
+    workspaces.delete(studentId);
+  }
+
+  if (Array.isArray(logs)) {
+    for (let i = logs.length - 1; i >= 0; i--) {
+      if (logs[i] && logs[i].userId === studentId) {
+        logs.splice(i, 1);
+      }
+    }
+  }
+
+  return res.status(200).json({
+    ok: true,
+    deletedId: studentId,
+    message: "Mwanafunzi amefutwa kabisa; akitaka kuingia tena atapaswa kujisajili (Sign Up) upya."
+  });
+});
+
 app.listen(PORT, () => {
   console.log(`FindGuard API running on port ${PORT}`);
 });
