@@ -723,6 +723,57 @@ app.post("/api/v1/admin/reset-all", authenticate, requireAdmin, (req, res) => {
   });
 });
 
+
+app.post("/api/v1/ctf/critical", authenticate, (req, res) => {
+  const query = String((req.body && req.body.query) || "muundo");
+  addAuditLog({
+    user_id: req.user.id,
+    action: "CTF_CRITICAL_PROBE",
+    risk_level: "HIGH",
+    ip_address: req.ip,
+    risk_reason: `Lab 1 probe: ${query}`
+  });
+  res.json({
+    lab: "LAB_1_CRITICAL",
+    query,
+    muundoWaNdani: { authRole: req.user.role, status: req.user.account_status },
+    kidokezoChaUchunguzi: "Chunguza hali ya akaunti na logic ya ruhusa kwenye hatua zinazofuata."
+  });
+});
+
+app.post("/api/v1/ctf/org", authenticate, (req, res) => {
+  const body = req.body || {};
+  addAuditLog({
+    user_id: req.user.id,
+    action: "CTF_ORG_PROBE",
+    risk_level: "MEDIUM",
+    ip_address: req.ip,
+    risk_reason: `Lab 2 target: ${body.target_id || "default"}`
+  });
+  res.json({
+    lab: "LAB_2_HIGH",
+    action: body.action || "READ",
+    target_id: body.target_id || "default",
+    muktadha: "Context check completed for active user."
+  });
+});
+
+app.post("/api/v1/ctf/pipeline", authenticate, (req, res) => {
+  const body = req.body || {};
+  addAuditLog({
+    user_id: req.user.id,
+    action: "CTF_PIPELINE_PROBE",
+    risk_level: "MEDIUM",
+    ip_address: req.ip,
+    risk_reason: `Lab 3 action: ${body.action || "ADVANCE"}`
+  });
+  res.json({
+    lab: "LAB_3_MEDIUM",
+    stage: body.action || "ADVANCE",
+    status: "STEP_RECORDED"
+  });
+});
+
 app.listen(PORT, () => {
   console.log(`FindGuard API running on port ${PORT}`);
 });
