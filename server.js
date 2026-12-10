@@ -911,7 +911,7 @@ app.post("/api/v1/lab/message", authenticate, (req, res) => {
     createdAt: new Date().toISOString()
   };
   labMessages.push(msg);
-  recordStudentAction(req, "LAB_MESSAGE_SENT", "Amebonyeza Tuma Swali Kwa Admin -> ujumbe umeenda: "" + text + """, "LOW");
+  recordStudentAction(req, "LAB_MESSAGE_SENT", "Amebonyeza Tuma Swali Kwa Admin -> ujumbe umeenda: " + JSON.stringify(text), "LOW");
   const mine = labMessages.filter(m => Number(m.userId) === Number(req.user.id));
   res.status(201).json({ message: "Ujumbe umetumwa.", messages: mine });
 });
@@ -934,7 +934,7 @@ app.post("/api/v1/lab/findings", authenticate, (req, res) => {
     createdAt: new Date().toISOString()
   };
   labFindings.push(finding);
-  recordStudentAction(req, "LAB_FINDING_SUBMITTED", "Amebonyeza Tuma Ripoti (" + finding.platform + " · " + finding.severity + ") -> ripoti imeenda: "" + finding.notes + """, finding.severity || "MEDIUM");
+  recordStudentAction(req, "LAB_FINDING_SUBMITTED", "Amebonyeza Tuma Ripoti (" + finding.platform + " · " + finding.severity + ") -> ripoti imeenda: " + JSON.stringify(finding.notes), finding.severity || "MEDIUM");
   res.status(201).json({ message: "Ripoti imepokelewa.", finding });
 });
 
@@ -963,7 +963,7 @@ app.post("/api/v1/admin/student/message", authenticate, requireAdmin, (req, res)
     action: "ADMIN_MESSAGE_SENT",
     risk_level: "LOW",
     ip_address: getClientIp(req),
-    risk_reason: "Admin ametuma ujumbe kwenda kwa " + targetUser.email + ": "" + text + """
+    risk_reason: "Admin ametuma ujumbe kwenda kwa " + targetUser.email + ": " + JSON.stringify(text)
   });
   res.status(200).json({ ok: true, message: "Ujumbe umetumwa kwa mwanafunzi.", data: msg });
 });
