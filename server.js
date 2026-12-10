@@ -906,6 +906,45 @@ app.post("/api/v1/lab/findings", authenticate, (req, res) => {
   res.status(201).json({ message: "Ripoti imepokelewa.", finding });
 });
 
+
+app.get("/api/v1/admin/dashboard", authenticate, requireAdmin, (req, res) => {
+  const ipFilter = String((req.query && req.query.ip) || "").trim();
+  const students = (typeof users !== "undefined" ? users : [])
+    .filter(u => u.role !== "ADMIN")
+    .map(u => {
+      const st = typeof getUserLabState === "function" ? getUserLabState(u.id) : {};
+      const msgs = (typeof labMessages !== "undefined" ? labMessages : [])
+        .filter(m => m.userId === u.id)
+        .map(m => ({ from: m.from, text: m.text }));
+      return {
+        id: u.id,
+        username: u.email,
+        status: u.account_status || "ACTIVE",
+        lastIp: "-",
+        criticalStep: st.lab1Step || 0,
+        pipelineStage: st.lab3Stage || "INIT",
+        messages: msgs
+      };
+    });
+
+  let logs = (typeof auditLogs !== "undefined" ? auditLogs : []).map(l => ({
+    userId: l.user_id,
+    ip: l.ip_address || "-",
+    username: l.user_email || ("user_" + l.user_id),
+    platform: "KHALIDSEC_LAB",
+    action: l.action,
+    statusCode: 200,
+    detail: l.risk_reason || ""
+  }));
+
+  if (ipFilter) {
+    logs = logs.filter(l => String(l.ip || "").includes(ipFilter));
+  }
+
+  const findings = typeof labFindings !== "undefined" ? labFindings : [];
+  res.json({ students, logs, findings });
+});
+
 app.listen(PORT, () => {
   console.log(`FindGuard API running on port ${PORT}`);
 });
