@@ -15,6 +15,7 @@ app.use((req, res, next) => {
   next();
 });
 
+const { notifyAdmin, createTelegramRouter } = require("./telegram");
 const PORT = process.env.PORT || 3000;
 
 // CORS lazima iwe juu kabla ya routes ili kuruhusu maombi kutoka kivinjari
@@ -935,6 +936,7 @@ app.post("/api/v1/lab/findings", authenticate, (req, res) => {
   };
   labFindings.push(finding);
   recordStudentAction(req, "LAB_FINDING_SUBMITTED", "Amebonyeza Tuma Ripoti (" + finding.platform + " · " + finding.severity + ") -> ripoti imeenda: " + JSON.stringify(finding.notes), finding.severity || "MEDIUM");
+  notifyAdmin(`RIPOTI MPYA (FINDING) IMETUMWA\nMwanafunzi: ${req.user ? req.user.email : req.body.email || req.body.userId || "-"}\nLabu: ${req.body.labId || req.body.lab || "-"} (${req.body.severity || req.body.level || "-"})`).catch(() => {});
   res.status(201).json({ message: "Ripoti imepokelewa.", finding });
 });
 
@@ -1093,6 +1095,25 @@ app.get("/api/v1/admin/dashboard", authenticate, requireAdmin, (req, res) => {
   const findings = labFindings.filter(f => !deletedStudentIds.has(Number(f.userId)));
   res.json({ students, logs, findings });
 });
+
+
+app.post("/api/v1/telegram/webhook", createTelegramRouter({
+  users: typeof users !== "undefined" ? users : [],
+  labFindings: typeof labFindings !== "undefined" ? labFindings : [],
+  auditLogs: typeof auditLogs !== "undefined" ? auditLogs : [],
+  pushAdminMessage: (student, msgText) => {
+    if (typeof supportMessages !== "undefined" && Array.isArray(supportMessages)) {
+      supportMessages.push({
+        id: Date.now(),
+        userId: student.id,
+        email: student.email,
+        sender: "ADMIN",
+        text: msgText,
+        createdAt: new Date().toISOString()
+      });
+    }
+  }
+}));
 
 app.listen(PORT, () => {
   console.log(`FindGuard API running on port ${PORT}`);
