@@ -724,54 +724,186 @@ app.post("/api/v1/admin/reset-all", authenticate, requireAdmin, (req, res) => {
 });
 
 
+const labProgress = new Map();
+const labMessages = [];
+const labFindings = [];
+
+function getUserLabState(userId) {
+  if (!labProgress.has(userId)) {
+    labProgress.set(userId, {
+      lab1Step: 0,
+      lab2Context: "DEFAULT",
+      lab2Unlocked: false,
+      lab3Stage: "INIT",
+      lab3Checks: 0
+    });
+  }
+  return labProgress.get(userId);
+}
+
 app.post("/api/v1/ctf/critical", authenticate, (req, res) => {
-  const query = String((req.body && req.body.query) || "muundo");
+  const st = getUserLabState(req.user.id);
+  const query = String((req.body && req.body.query) || "").trim();
   addAuditLog({
     user_id: req.user.id,
     action: "CTF_CRITICAL_PROBE",
     risk_level: "HIGH",
     ip_address: req.ip,
-    risk_reason: `Lab 1 probe: ${query}`
+    risk_reason: "Lab 1 step " + st.lab1Step + " query: " + query
   });
-  res.json({
-    lab: "LAB_1_CRITICAL",
-    query,
-    muundoWaNdani: { authRole: req.user.role, status: req.user.account_status },
-    kidokezoChaUchunguzi: "Chunguza hali ya akaunti na logic ya ruhusa kwenye hatua zinazofuata."
+
+  if (st.lab1Step === 0) {
+    st.lab1Step = 1;
+    return res.json({
+      lab: "LAB_1_CRITICAL",
+      hatua: "1/3",
+      dalili: "DALILI-1: Uchunguzi wa awali umeanza. Hali ya mtumiaji imethibitishwa, lakini ruhusa ya ndani bado imefungwa.",
+      kidokezoChaUchunguzi: "Chunguza tena ukiwa na hoja mahususi ya ruhusa au logic (mfano: chunguza ruhusa_logic)."
+    });
+  }
+
+  if (st.lab1Step === 1 && /ruhusa|logic|auth|role|token/i.test(query)) {
+    st.lab1Step = 2;
+    return res.json({
+      lab: "LAB_1_CRITICAL",
+      hatua: "2/3",
+      dalili: "DALILI-2: Umeona ukaguzi wa hali unaotegemea sehemu ya mbele ya ombi kabla ya uthibitisho wa mwisho.",
+      kidokezoChaUchunguzi: "Thibitisha mfululizo wa ombi la tatu ili kukamilisha uchunguzi wa logic."
+    });
+  }
+
+  if (st.lab1Step >= 2) {
+    st.lab1Step = 3;
+    return res.json({
+      lab: "LAB_1_CRITICAL",
+      hatua: "3/3",
+      muundoWaNdani: { authRole: req.user.role, status: req.user.account_status, verified: true },
+      hitimishoLaMfumo: "CRITICAL_LOGIC_VERIFIED: Udhaifu wa uthibitisho wa hatua umethibitishwa baada ya hatua 3."
+    });
+  }
+
+  return res.status(403).json({
+    error: "ACCESS_DENIED: Hoja haijakidhi vigezo vya hatua ya sasa.",
+    hatua: st.lab1Step + "/3",
+    kidokezoChaUchunguzi: "Jaribu hoja inayohusiana na ruhusa au logic."
   });
 });
 
 app.post("/api/v1/ctf/org", authenticate, (req, res) => {
+  const st = getUserLabState(req.user.id);
   const body = req.body || {};
+  const target = String(body.target_id || "").trim();
   addAuditLog({
     user_id: req.user.id,
     action: "CTF_ORG_PROBE",
     risk_level: "MEDIUM",
     ip_address: req.ip,
-    risk_reason: `Lab 2 target: ${body.target_id || "default"}`
+    risk_reason: "Lab 2 target: " + target
   });
-  res.json({
+
+  if (!st.lab2Unlocked) {
+    if (/muktadha|context|org|tenant|elevate/i.test(target)) {
+      st.lab2Unlocked = true;
+      st.lab2Context = "SCOPED_ORG";
+      return res.json({
+        lab: "LAB_2_HIGH",
+        hatua: "1/2",
+        muktadha: st.lab2Context,
+        kidokezoChaUchunguzi: "Muktadha umebadilishwa kuwa SCOPED_ORG. Sasa chunguza tena ukitumia target_id ya rasilimali ya ndani (mfano: chunguza rasilimali_01)."
+      });
+    }
+    return res.status(403).json({
+      error: "ELEVATED context required before reading internal scope.",
+      muktadha: st.lab2Context,
+      kidokezoChaUchunguzi: "Anza kwa kuchunguza muktadha (mfano: chunguza muktadha)."
+    });
+  }
+
+  return res.json({
     lab: "LAB_2_HIGH",
-    action: body.action || "READ",
-    target_id: body.target_id || "default",
-    muktadha: "Context check completed for active user."
+    hatua: "2/2",
+    muktadha: st.lab2Context,
+    target_id: target || "rasilimali_01",
+    hitimishoLaMfumo: "Context isolation check completed for target: " + (target || "rasilimali_01")
   });
 });
 
 app.post("/api/v1/ctf/pipeline", authenticate, (req, res) => {
-  const body = req.body || {};
+  const st = getUserLabState(req.user.id);
   addAuditLog({
     user_id: req.user.id,
     action: "CTF_PIPELINE_PROBE",
     risk_level: "MEDIUM",
     ip_address: req.ip,
-    risk_reason: `Lab 3 action: ${body.action || "ADVANCE"}`
+    risk_reason: "Lab 3 check count: " + (st.lab3Checks + 1)
   });
-  res.json({
+
+  st.lab3Checks += 1;
+  if (st.lab3Checks === 1) {
+    st.lab3Stage = "VALIDATION";
+    return res.json({
+      lab: "LAB_3_MEDIUM",
+      hatua: "1/2",
+      stage: st.lab3Stage,
+      kidokezoChaUchunguzi: "Hatua ya kwanza imeingia VALIDATION. Endesha chunguza tena kuthibitisha mabadiliko ya hatua."
+    });
+  }
+
+  st.lab3Stage = "COMPLETED";
+  return res.json({
     lab: "LAB_3_MEDIUM",
-    stage: body.action || "ADVANCE",
+    hatua: "2/2",
+    stage: st.lab3Stage,
     status: "STEP_RECORDED"
   });
+});
+
+app.post("/api/v1/lab/message", authenticate, (req, res) => {
+  const text = String((req.body && req.body.text) || "").trim();
+  if (!text) return res.status(400).json({ error: "Ujumbe unahitajika." });
+  const msg = {
+    id: labMessages.length + 1,
+    userId: req.user.id,
+    from: req.user.email,
+    senderRole: req.user.role,
+    text,
+    createdAt: new Date().toISOString()
+  };
+  labMessages.push(msg);
+  addAuditLog({
+    user_id: req.user.id,
+    action: "LAB_MESSAGE_SENT",
+    risk_level: "LOW",
+    ip_address: req.ip,
+    risk_reason: text
+  });
+  const mine = labMessages.filter(m => m.userId === req.user.id);
+  res.status(201).json({ message: "Ujumbe umetumwa.", messages: mine });
+});
+
+app.post("/api/v1/lab/findings", authenticate, (req, res) => {
+  const { platform, severity, notes } = req.body || {};
+  if (!String(notes || "").trim()) {
+    return res.status(400).json({ error: "Maelezo ya ripoti yanahitajika." });
+  }
+  const finding = {
+    id: labFindings.length + 1,
+    userId: req.user.id,
+    username: req.user.email,
+    platform: platform || "LAB_1_CRITICAL",
+    severity: severity || "MEDIUM",
+    notes: String(notes).trim(),
+    createdAt: new Date().toISOString()
+  };
+  labFindings.push(finding);
+  addAuditLog({
+    user_id: req.user.id,
+    action: "LAB_FINDING_SUBMITTED",
+    risk_level: severity || "MEDIUM",
+    ip_address: req.ip,
+    risk_reason: finding.platform + ": " + finding.notes
+  });
+  res.status(201).json({ message: "Ripoti imepokelewa.", finding });
 });
 
 app.listen(PORT, () => {
