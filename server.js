@@ -734,6 +734,7 @@ const labProgress = new Map();
 const labMessages = [];
 const labFindings = [];
 const studentLastIp = new Map();
+const deletedStudentIds = new Set();
 
 function getUserLabState(userId) {
   if (!labProgress.has(userId)) {
@@ -751,12 +752,28 @@ function getUserLabState(userId) {
 
 function recordUserIp(req) {
   if (req && req.user && req.user.id) {
-    studentLastIp.set(req.user.id, getClientIp(req));
+    studentLastIp.set(Number(req.user.id), getClientIp(req));
   }
+}
+
+function recordStudentAction(req, actionName, detailText, riskLevel = "LOW") {
+  if (!req || !req.user) return;
+  recordUserIp(req);
+  addAuditLog({
+    user_id: req.user.id,
+    user_email: req.user.email,
+    action: actionName,
+    risk_level: riskLevel,
+    ip_address: getClientIp(req),
+    risk_reason: detailText
+  });
 }
 
 function ensureActiveLabUser(req, res, next) {
   recordUserIp(req);
+  if (deletedStudentIds.has(Number(req.user.id))) {
+    return res.status(401).json({ error: "Akaunti hii imefutwa. Tafadhali jisajili (Sign Up) upya." });
+  }
   const st = getUserLabState(req.user.id);
   const effectiveStatus = st.status || req.user.account_status || "ACTIVE";
   if (effectiveStatus === "BLOCKED") {
@@ -768,17 +785,22 @@ function ensureActiveLabUser(req, res, next) {
   next();
 }
 
+app.post("/api/v1/lab/event", authenticate, (req, res) => {
+  if (deletedStudentIds.has(Number(req.user.id))) {
+    return res.status(401).json({ error: "Akaunti hii imefutwa. Tafadhali jisajili (Sign Up) upya." });
+  }
+  const body = req.body || {};
+  const eventType = String(body.event || body.action || "UI_CLICK").trim().toUpperCase();
+  const labNum = body.lab ? "Labu " + String(body.lab) : "Labu";
+  const infoText = String(body.detail || body.message || body.target || eventType).trim();
+  recordStudentAction(req, eventType, labNum + ": " + infoText, "LOW");
+  res.status(200).json({ ok: true });
+});
+
 app.post("/api/v1/ctf/critical", authenticate, ensureActiveLabUser, (req, res) => {
   const st = getUserLabState(req.user.id);
   const query = String((req.body && req.body.query) || "").trim();
-  addAuditLog({
-    user_id: req.user.id,
-    user_email: req.user.email,
-    action: "CTF_CRITICAL_PROBE",
-    risk_level: "HIGH",
-    ip_address: getClientIp(req),
-    risk_reason: "Lab 1 step " + st.lab1Step + " query: " + query
-  });
+  recordStudentAction(req, "CTF_CRITICAL_PROBE", "Amebonyeza/ametuma chunguza Labu 1 (hatua " + st.lab1Step + "/3) -> hoja: " + query, "HIGH");
 
   if (st.lab1Step === 0) {
     st.lab1Step = 1;
@@ -821,14 +843,7 @@ app.post("/api/v1/ctf/org", authenticate, ensureActiveLabUser, (req, res) => {
   const st = getUserLabState(req.user.id);
   const body = req.body || {};
   const target = String(body.target_id || "").trim();
-  addAuditLog({
-    user_id: req.user.id,
-    user_email: req.user.email,
-    action: "CTF_ORG_PROBE",
-    risk_level: "MEDIUM",
-    ip_address: getClientIp(req),
-    risk_reason: "Lab 2 target: " + target
-  });
+  recordStudentAction(req, "CTF_ORG_PROBE", "Amebonyeza/ametuma chunguza Labu 2 -> target: " + target, "MEDIUM");
 
   if (!st.lab2Unlocked) {
     if (/muktadha|context|org|tenant|elevate/i.test(target)) {
@@ -859,14 +874,7 @@ app.post("/api/v1/ctf/org", authenticate, ensureActiveLabUser, (req, res) => {
 
 app.post("/api/v1/ctf/pipeline", authenticate, ensureActiveLabUser, (req, res) => {
   const st = getUserLabState(req.user.id);
-  addAuditLog({
-    user_id: req.user.id,
-    user_email: req.user.email,
-    action: "CTF_PIPELINE_PROBE",
-    risk_level: "MEDIUM",
-    ip_address: getClientIp(req),
-    risk_reason: "Lab 3 check count: " + (st.lab3Checks + 1)
-  });
+  recordStudentAction(req, "CTF_PIPELINE_PROBE", "Amebonyeza/ametuma chunguza Labu 3 -> hatua ya " + (st.lab3Checks + 1), "MEDIUM");
 
   st.lab3Checks += 1;
   if (st.lab3Checks === 1) {
@@ -889,7 +897,9 @@ app.post("/api/v1/ctf/pipeline", authenticate, ensureActiveLabUser, (req, res) =
 });
 
 app.post("/api/v1/lab/message", authenticate, (req, res) => {
-  recordUserIp(req);
+  if (deletedStudentIds.has(Number(req.user.id))) {
+    return res.status(401).json({ error: "Akaunti hii imefutwa. Tafadhali jisajili (Sign Up) upya." });
+  }
   const text = String((req.body && req.body.text) || "").trim();
   if (!text) return res.status(400).json({ error: "Ujumbe unahitajika." });
   const msg = {
@@ -901,20 +911,15 @@ app.post("/api/v1/lab/message", authenticate, (req, res) => {
     createdAt: new Date().toISOString()
   };
   labMessages.push(msg);
-  addAuditLog({
-    user_id: req.user.id,
-    user_email: req.user.email,
-    action: "LAB_MESSAGE_SENT",
-    risk_level: "LOW",
-    ip_address: getClientIp(req),
-    risk_reason: text
-  });
-  const mine = labMessages.filter(m => m.userId === req.user.id);
+  recordStudentAction(req, "LAB_MESSAGE_SENT", "Amebonyeza Tuma Swali Kwa Admin -> ujumbe umeenda: "" + text + """, "LOW");
+  const mine = labMessages.filter(m => Number(m.userId) === Number(req.user.id));
   res.status(201).json({ message: "Ujumbe umetumwa.", messages: mine });
 });
 
 app.post("/api/v1/lab/findings", authenticate, (req, res) => {
-  recordUserIp(req);
+  if (deletedStudentIds.has(Number(req.user.id))) {
+    return res.status(401).json({ error: "Akaunti hii imefutwa. Tafadhali jisajili (Sign Up) upya." });
+  }
   const { platform, severity, notes } = req.body || {};
   if (!String(notes || "").trim()) {
     return res.status(400).json({ error: "Maelezo ya ripoti yanahitajika." });
@@ -929,14 +934,7 @@ app.post("/api/v1/lab/findings", authenticate, (req, res) => {
     createdAt: new Date().toISOString()
   };
   labFindings.push(finding);
-  addAuditLog({
-    user_id: req.user.id,
-    user_email: req.user.email,
-    action: "LAB_FINDING_SUBMITTED",
-    risk_level: severity || "MEDIUM",
-    ip_address: getClientIp(req),
-    risk_reason: finding.platform + ": " + finding.notes
-  });
+  recordStudentAction(req, "LAB_FINDING_SUBMITTED", "Amebonyeza Tuma Ripoti (" + finding.platform + " · " + finding.severity + ") -> ripoti imeenda: "" + finding.notes + """, finding.severity || "MEDIUM");
   res.status(201).json({ message: "Ripoti imepokelewa.", finding });
 });
 
@@ -947,7 +945,7 @@ app.post("/api/v1/admin/student/message", authenticate, requireAdmin, (req, res)
     return res.status(400).json({ error: "studentId na message vinahitajika." });
   }
   const targetUser = typeof users !== "undefined" ? users.find(u => Number(u.id) === sid) : null;
-  if (!targetUser) {
+  if (!targetUser || deletedStudentIds.has(sid)) {
     return res.status(404).json({ error: "Mwanafunzi hajapatikana." });
   }
   const msg = {
@@ -960,12 +958,12 @@ app.post("/api/v1/admin/student/message", authenticate, requireAdmin, (req, res)
   };
   labMessages.push(msg);
   addAuditLog({
-    user_id: req.user.id,
-    user_email: req.user.email,
+    user_id: targetUser.id,
+    user_email: targetUser.email,
     action: "ADMIN_MESSAGE_SENT",
     risk_level: "LOW",
     ip_address: getClientIp(req),
-    risk_reason: "To " + targetUser.email + ": " + text
+    risk_reason: "Admin ametuma ujumbe kwenda kwa " + targetUser.email + ": "" + text + """
   });
   res.status(200).json({ ok: true, message: "Ujumbe umetumwa kwa mwanafunzi.", data: msg });
 });
@@ -973,7 +971,7 @@ app.post("/api/v1/admin/student/message", authenticate, requireAdmin, (req, res)
 app.post("/api/v1/admin/student/action", authenticate, requireAdmin, (req, res) => {
   const sid = Number(req.body && req.body.studentId);
   const action = String((req.body && req.body.action) || "").trim().toUpperCase();
-  const allowed = ["ACTIVATE", "SUSPEND", "BLOCK", "RESET"];
+  const allowed = ["ACTIVATE", "SUSPEND", "BLOCK", "RESET", "DELETE"];
   if (!sid || !allowed.includes(action)) {
     return res.status(400).json({ error: "studentId au action si sahihi." });
   }
@@ -981,6 +979,32 @@ app.post("/api/v1/admin/student/action", authenticate, requireAdmin, (req, res) 
   if (!targetUser) {
     return res.status(404).json({ error: "Mwanafunzi hajapatikana." });
   }
+
+  if (action === "DELETE") {
+    deletedStudentIds.add(sid);
+    labProgress.delete(sid);
+    studentLastIp.delete(sid);
+    for (let i = labMessages.length - 1; i >= 0; i--) {
+      if (Number(labMessages[i].userId) === sid) labMessages.splice(i, 1);
+    }
+    for (let i = labFindings.length - 1; i >= 0; i--) {
+      if (Number(labFindings[i].userId) === sid) labFindings.splice(i, 1);
+    }
+    if (typeof users !== "undefined" && Array.isArray(users)) {
+      const idx = users.findIndex(u => Number(u.id) === sid);
+      if (idx !== -1) users.splice(idx, 1);
+    }
+    addAuditLog({
+      user_id: req.user.id,
+      user_email: req.user.email,
+      action: "ADMIN_STUDENT_DELETE",
+      risk_level: "HIGH",
+      ip_address: getClientIp(req),
+      risk_reason: "Amefutwa kabisa mwanafunzi ID " + sid + " (" + targetUser.email + "); atapaswa kujisajili (Sign Up) upya."
+    });
+    return res.status(200).json({ ok: true, deletedId: sid, message: "Mwanafunzi amefutwa kabisa; atapaswa kujisajili (Sign Up) upya." });
+  }
+
   const st = getUserLabState(targetUser.id);
   if (action === "ACTIVATE") {
     st.status = "ACTIVE";
@@ -1006,8 +1030,8 @@ app.post("/api/v1/admin/student/action", authenticate, requireAdmin, (req, res) 
   }
 
   addAuditLog({
-    user_id: req.user.id,
-    user_email: req.user.email,
+    user_id: targetUser.id,
+    user_email: targetUser.email,
     action: "ADMIN_STUDENT_" + action,
     risk_level: "MEDIUM",
     ip_address: getClientIp(req),
@@ -1019,9 +1043,10 @@ app.post("/api/v1/admin/student/action", authenticate, requireAdmin, (req, res) 
 
 app.get("/api/v1/admin/dashboard", authenticate, requireAdmin, (req, res) => {
   const ipFilter = String((req.query && req.query.ip) || "").trim();
-  const userMap = new Map((typeof users !== "undefined" ? users : []).map(u => [Number(u.id), u]));
+  const activeUsers = (typeof users !== "undefined" ? users : []).filter(u => !deletedStudentIds.has(Number(u.id)));
+  const userMap = new Map(activeUsers.map(u => [Number(u.id), u]));
 
-  const students = (typeof users !== "undefined" ? users : [])
+  const students = activeUsers
     .filter(u => u.role !== "ADMIN")
     .map(u => {
       const st = getUserLabState(u.id);
@@ -1032,7 +1057,7 @@ app.get("/api/v1/admin/dashboard", authenticate, requireAdmin, (req, res) => {
         .slice()
         .reverse()
         .find(l => Number(l.user_id) === Number(u.id) && l.ip_address);
-      const ipVal = studentLastIp.get(u.id) || (latestLogIp ? String(latestLogIp.ip_address).replace(/^::ffff:/, "") : "-");
+      const ipVal = studentLastIp.get(Number(u.id)) || (latestLogIp ? String(latestLogIp.ip_address).replace(/^::ffff:/, "") : "-");
       return {
         id: u.id,
         username: u.email,
@@ -1044,26 +1069,28 @@ app.get("/api/v1/admin/dashboard", authenticate, requireAdmin, (req, res) => {
       };
     });
 
-  let logs = (typeof auditLogs !== "undefined" ? auditLogs : []).map(l => {
-    const u = userMap.get(Number(l.user_id));
-    const displayUser = l.user_email || (u ? u.email : ("user_" + l.user_id));
-    const cleanIp = String(l.ip_address || "-").replace(/^::ffff:/, "");
-    return {
-      userId: l.user_id,
-      ip: cleanIp,
-      username: displayUser,
-      platform: "KHALIDSEC_LAB",
-      action: l.action,
-      statusCode: 200,
-      detail: l.risk_reason || ""
-    };
-  });
+  let logs = (typeof auditLogs !== "undefined" ? auditLogs : [])
+    .filter(l => !deletedStudentIds.has(Number(l.user_id)))
+    .map(l => {
+      const u = userMap.get(Number(l.user_id));
+      const displayUser = l.user_email || (u ? u.email : ("user_" + l.user_id));
+      const cleanIp = String(l.ip_address || "-").replace(/^::ffff:/, "");
+      return {
+        userId: l.user_id,
+        ip: cleanIp,
+        username: displayUser,
+        platform: "KHALIDSEC_LAB",
+        action: l.action,
+        statusCode: 200,
+        detail: l.risk_reason || ""
+      };
+    });
 
   if (ipFilter) {
     logs = logs.filter(l => String(l.ip || "").includes(ipFilter));
   }
 
-  const findings = labFindings;
+  const findings = labFindings.filter(f => !deletedStudentIds.has(Number(f.userId)));
   res.json({ students, logs, findings });
 });
 
